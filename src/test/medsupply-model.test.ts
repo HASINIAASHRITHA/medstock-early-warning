@@ -4,6 +4,7 @@ import {
   allocateFefo,
   buildBatchExpiryProjections,
   buildModels,
+  buildTransferPlan,
   calculateTransferQuantity,
   estimateStockoutDays,
   makeHistory,
@@ -83,15 +84,27 @@ describe("MedSupply model exports", () => {
     const adjusted = getForecastModel(25);
 
     expect(adjusted.averageDemand).toBeCloseTo(baseline.averageDemand * 1.25);
-    expect(adjusted.forecastDaily[0] ?? 0).toBeCloseTo(
-      (baseline.forecastDaily[0] ?? 0) * 1.25,
-    );
+    expect(adjusted.forecastDaily[0] ?? 0).toBeCloseTo((baseline.forecastDaily[0] ?? 0) * 1.25);
     expect(adjusted.forecastLowDaily[0] ?? 0).toBeCloseTo(
       (baseline.forecastLowDaily[0] ?? 0) * 1.25,
     );
     expect(adjusted.forecastHighDaily[0] ?? 0).toBeCloseTo(
       (baseline.forecastHighDaily[0] ?? 0) * 1.25,
     );
+  });
+
+  it("orders batch projections in global FEFO expiry-date order", () => {
+    const inventory = makeInventory(today);
+    const models = buildModels(inventory, makeHistory(today), 0, null, today);
+    const projections = buildBatchExpiryProjections(inventory, models, today);
+
+    expect(projections.length).toBeGreaterThan(1);
+    for (let index = 1; index < projections.length; index += 1) {
+      const previous = projections[index - 1];
+      const current = projections[index];
+      if (!previous || !current) continue;
+      expect(previous.batch.expiresOn <= current.batch.expiresOn).toBe(true);
+    }
   });
 
   it("flags Facility B Medicine X as under-consumed before its December 28, 2026 expiry", () => {
@@ -104,10 +117,84 @@ describe("MedSupply model exports", () => {
         insight.batch.expiresOn === "2026-12-28",
     );
 
-    if (!batch) throw new Error("Expected the Facility B Medicine X batch expiring December 28, 2026");
+    if (!batch)
+      throw new Error("Expected the Facility B Medicine X batch expiring December 28, 2026");
 
     expect(batch.daysUntilExpiry).toBe(18);
     expect(batch.projectedConsumed).toBeLessThan(batch.batch.quantity);
     expect(batch.projectedWaste).toBeGreaterThan(0);
+  });
+
+  it("treats invalid stockout inputs safely", () => {
+    expect(estimateStockoutDays(Number.NaN, [1, 2])).toBe(0);
+    expect(estimateStockoutDays(10, [Number.NaN, 5, 5])).toBe(3);
+  });
+
+  it("does not recommend a transfer for zero recipient demand or invalid pack size", () => {
+    expect(
+      calculateTransferQuantity({
+        recipientStock: 10,
+        recipientDailyDemand: 0,
+        targetDays: 21,
+        donorStock: 100,
+        donorSafetyStock: 20,
+        travelDays: 2,
+        daysUntilStockout: 5,
+      }),
+    ).toBe(0);
+
+    expect(
+      calculateTransferQuantity({
+        recipientStock: 10,
+        recipientDailyDemand: 2,
+        targetDays: 21,
+        donorStock: 100,
+        donorSafetyStock: 20,
+        travelDays: 2,
+        daysUntilStockout: 5,
+        packSize: 0,
+      }),
+    ).toBe(0);
+  });
+
+  it("generates a proposal for the known A-X shortage and supports rejection", () => {
+    const inventory = makeInventory(today);
+    const models = buildModels(inventory, makeHistory(today), 0, null, today);
+
+    const baseline = buildTransferPlan(models, inventory, today, new Set());
+    const proposal = baseline.proposals.find(
+      (item) => item.recipient === "A" && item.medicine === "X",
+    );
+
+    expect(proposal).toBeDefined();
+    expect(proposal?.donor).toBe("B");
+    expect(proposal?.allocations[0]?.batchId).toBe("B-X-LOT-1");
+
+    const rejected = buildTransferPlan(
+      models,
+      inventory,
+      today,
+      new Set(proposal ? [proposal.id] : []),
+    );
+    expect(
+      rejected.proposals.some(
+        (item) => item.recipient === "A" && item.medicine === "X" && item.donor === "B",
+      ),
+    ).toBe(false);
+  });
+
+  it("marks shortages blocked when no donor can satisfy the proposal safely", () => {
+    const inventory = makeInventory(today);
+    const models = buildModels(inventory, makeHistory(today), 0, null, today);
+    const cloned = structuredClone(models);
+
+    for (const key of ["B-X", "C-X"] as const) {
+      cloned[key].stock = 0;
+    }
+
+    const plan = buildTransferPlan(cloned, inventory, today, new Set());
+    expect(plan.blocked.some((model) => model.facility === "A" && model.medicine === "X")).toBe(
+      true,
+    );
   });
 });

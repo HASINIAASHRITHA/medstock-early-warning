@@ -18,3 +18,11 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: () => {},
   }),
 });
+
+Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+  configurable: true,
+  value: () => ({
+    measureText: (text: string) => ({ width: text.length * 8 }),
+    getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 0]) }),
+  }),
+});

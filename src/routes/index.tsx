@@ -2,9 +2,6 @@ import { createFileRoute } from "@tanstack/react-router";
 
 import { MedSupplyApp } from "@/features/medsupply/app";
 
-export { allocateFefo, calculateTransferQuantity, estimateStockoutDays } from "@/features/medsupply/model";
-export type { Batch } from "@/features/medsupply/model";
-
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
@@ -25,4 +22,3 @@ export const Route = createFileRoute("/")({
   }),
   component: MedSupplyApp,
 });
-

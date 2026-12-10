@@ -35,7 +35,11 @@ export type DecisionExplanation = {
   daysOfCover: number;
   affectedMedicine: string;
   affectedFacilities: { id: FacilityId; name: string; role: string }[];
-  recommendation: { title: string; reason: string; type: "transfer" | "procurement" | "monitor" | "expiry" };
+  recommendation: {
+    title: string;
+    reason: string;
+    type: "transfer" | "procurement" | "monitor" | "expiry";
+  };
   alternatives: {
     action: "Transfer" | "Procurement" | "Do nothing";
     status: "recommended" | "alternative" | "not-recommended";
@@ -89,7 +93,8 @@ export function buildDashboardRecommendations(
   const expiryModel = topExpiry ? models[topExpiry.pair] : undefined;
   if (topExpiry && expiryModel && recommendations.length < 4) {
     const donorProposal = proposals.find(
-      (proposal) => proposal.donor === topExpiry.facility && proposal.medicine === topExpiry.medicine,
+      (proposal) =>
+        proposal.donor === topExpiry.facility && proposal.medicine === topExpiry.medicine,
     );
     recommendations.push({
       id: `expiry-${topExpiry.key}`,
@@ -102,7 +107,9 @@ export function buildDashboardRecommendations(
 
   const includedPairs = new Set(recommendations.map((recommendation) => recommendation.model.key));
   const procurementCandidates = allModels
-    .filter((model) => !includedPairs.has(model.key) && getProcurementSuggestion(model).quantity > 0)
+    .filter(
+      (model) => !includedPairs.has(model.key) && getProcurementSuggestion(model).quantity > 0,
+    )
     .sort(
       (left, right) =>
         getProcurementSuggestion(right).quantity - getProcurementSuggestion(left).quantity,
@@ -132,9 +139,12 @@ export function buildDecisionExplanation(
 ): DecisionExplanation {
   const { model, proposal, expiryInsight } = selection;
   const suggestion = getProcurementSuggestion(model);
-  const demandTrendPercent = model.previousDemand > 0
-    ? ((model.recentDemand - model.previousDemand) / model.previousDemand) * 100
-    : model.recentDemand > 0 ? 100 : 0;
+  const demandTrendPercent =
+    model.previousDemand > 0
+      ? ((model.recentDemand - model.previousDemand) / model.previousDemand) * 100
+      : model.recentDemand > 0
+        ? 100
+        : 0;
   const daysOfCover = model.averageDemand > 0 ? model.stock / model.averageDemand : Infinity;
   const trend = demandTrendPercent > 1 ? "rising" : demandTrendPercent < -1 ? "falling" : "steady";
   const cause = `${FACILITIES[model.facility].name} has ${model.stock} usable units against ${model.averageDemand.toFixed(1)} units of average daily demand. Recent demand is ${trend} (${Math.abs(demandTrendPercent).toFixed(0)}% versus the prior 14 days), leaving ${Number.isFinite(daysOfCover) ? `${daysOfCover.toFixed(1)} days` : "no modeled depletion"} of cover. The forecast stockout window is ${formatWindow(model.stockoutDaysLow, model.stockoutDaysHigh)}.`;
@@ -153,12 +163,13 @@ export function buildDecisionExplanation(
 
   const donorWaste = proposal
     ? expiryInsights
-        .filter((insight) => insight.facility === proposal.donor && insight.medicine === proposal.medicine)
+        .filter(
+          (insight) =>
+            insight.facility === proposal.donor && insight.medicine === proposal.medicine,
+        )
         .reduce((total, insight) => total + insight.projectedWaste, 0)
     : 0;
-  const unitsSavedFromExpiry = proposal
-    ? Math.min(proposal.nearExpiryUnits, donorWaste)
-    : 0;
+  const unitsSavedFromExpiry = proposal ? Math.min(proposal.nearExpiryUnits, donorWaste) : 0;
 
   let recommendation: DecisionExplanation["recommendation"];
   if (proposal) {
@@ -189,7 +200,8 @@ export function buildDecisionExplanation(
     recommendation = {
       type: "monitor",
       title: "Monitor stock and keep the current plan under review",
-      reason: "The current scenario does not indicate a more immediate supported action than continued monitoring.",
+      reason:
+        "The current scenario does not indicate a more immediate supported action than continued monitoring.",
     };
   }
 
@@ -203,9 +215,12 @@ export function buildDecisionExplanation(
       ? `No lot action leaves up to ${expiryInsight.projectedWaste} units at projected expiry risk.`
       : "No immediate change; continue checking the forecast and reorder point as the scenario updates.";
 
-  const preferredAction = recommendation.type === "transfer"
-    ? "Transfer"
-    : recommendation.type === "procurement" ? "Procurement" : "Do nothing";
+  const preferredAction =
+    recommendation.type === "transfer"
+      ? "Transfer"
+      : recommendation.type === "procurement"
+        ? "Procurement"
+        : "Do nothing";
   const alternatives: DecisionExplanation["alternatives"] = [
     {
       action: "Transfer",
@@ -224,19 +239,23 @@ export function buildDecisionExplanation(
     },
   ];
 
-  const stockoutAvoidedDays = model.averageDemand > 0 && proposal
-    ? proposal.quantity / model.averageDemand
-    : model.averageDemand > 0
-      && recommendation.type === "procurement"
-      && model.stockoutDaysLow > model.supplierLeadTimeHigh
-      ? suggestion.quantity / model.averageDemand
-      : null;
+  const stockoutAvoidedDays =
+    model.averageDemand > 0 && proposal
+      ? proposal.quantity / model.averageDemand
+      : model.averageDemand > 0 &&
+          recommendation.type === "procurement" &&
+          model.stockoutDaysLow > model.supplierLeadTimeHigh
+        ? suggestion.quantity / model.averageDemand
+        : null;
   const confidencePercent = Math.max(
     55,
     Math.min(
       95,
       Math.round(
-        100 - model.forecastRangePercent * 0.65 - (1 - model.supplierOnTimeRate) * 30 + (proposal ? 3 : 0),
+        100 -
+          model.forecastRangePercent * 0.65 -
+          (1 - model.supplierOnTimeRate) * 30 +
+          (proposal ? 3 : 0),
       ),
     ),
   );

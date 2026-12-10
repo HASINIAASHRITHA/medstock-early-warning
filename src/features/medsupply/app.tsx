@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronRight, CircleHelp, ShieldCheck, Sparkles, X } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from "lucide-react";
 
 import { DashboardView } from "./views/dashboard";
 import { ExpiryView } from "./views/expiry";
@@ -51,9 +59,17 @@ export function MedSupplyApp() {
   const [authorityAcknowledged, setAuthorityAcknowledged] = useState(false);
   const [decisionHistory, setDecisionHistory] = useState<TransferDecisionRecord[]>([]);
   const [decisionById, setDecisionById] = useState<Record<string, Decision>>({});
-  const [plannedOrders, setPlannedOrders] = useState<Record<PairKey, number>>({} as Record<PairKey, number>);
+  const [plannedOrders, setPlannedOrders] = useState<Record<PairKey, number>>(
+    {} as Record<PairKey, number>,
+  );
   const [announcement, setAnnouncement] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
+
+  function rememberModalTrigger() {
+    modalTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  }
 
   const models = useMemo(
     () => buildModels(inventory, history, demandAdjustment, leadTimeOverride, simulationDate),
@@ -110,11 +126,35 @@ export function MedSupplyApp() {
 
   useEffect(() => {
     if (!decisionModal) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDecisionModal(null);
+    const handleModalKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setDecisionModal(null);
+        modalTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const focusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => !element.hasAttribute("hidden"));
+      if (focusable.length === 0) return;
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
+    window.addEventListener("keydown", handleModalKeys);
+    return () => window.removeEventListener("keydown", handleModalKeys);
   }, [decisionModal]);
 
   useEffect(() => {
@@ -126,6 +166,7 @@ export function MedSupplyApp() {
   }, [activeSection, selectedProposalId]);
 
   function openDecision(proposal: TransferProposal, decision: Decision) {
+    rememberModalTrigger();
     setAuthorityAcknowledged(false);
     setDecisionModal({ proposal, decision });
   }
@@ -146,7 +187,10 @@ export function MedSupplyApp() {
           const donorBatch = donorBatches[donorIndex];
           if (!donorBatch || donorIndex < 0) return;
           const movedQuantity = Math.min(allocation.quantity, donorBatch.quantity);
-          donorBatches[donorIndex] = { ...donorBatch, quantity: donorBatch.quantity - movedQuantity };
+          donorBatches[donorIndex] = {
+            ...donorBatch,
+            quantity: donorBatch.quantity - movedQuantity,
+          };
           recipientBatches.push({
             id: `TRANSFER-${proposal.id}-${decisionHistory.length + 1}-${index + 1}`,
             lotCode: `${donorBatch.lotCode} · FEFO TRANSFER`,
@@ -162,7 +206,11 @@ export function MedSupplyApp() {
 
     setDecisionById((current) => ({ ...current, [proposal.id]: decision }));
     setDecisionHistory((current) => [
-      { proposal, decision, decidedAt: new Date().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" }) },
+      {
+        proposal,
+        decision,
+        decidedAt: new Date().toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit" }),
+      },
       ...current,
     ]);
     setAnnouncement(
@@ -171,6 +219,7 @@ export function MedSupplyApp() {
         : `Transfer proposal from Facility ${proposal.donor} to Facility ${proposal.recipient} rejected. Inventory was not changed.`,
     );
     setDecisionModal(null);
+    modalTriggerRef.current?.focus();
   }
 
   function toggleOrder(key: PairKey, quantity: number) {
@@ -194,6 +243,11 @@ export function MedSupplyApp() {
     setActiveSection(section);
     const content = document.getElementById("main-content");
     content?.focus({ preventScroll: true });
+  }
+
+  function closeDecisionModal() {
+    setDecisionModal(null);
+    modalTriggerRef.current?.focus();
   }
 
   const heading = activeSection === "Dashboard" ? "Supply command center" : activeSection;
@@ -225,6 +279,9 @@ export function MedSupplyApp() {
 
   return (
     <div className="ms-app">
+      <a className="ms-skip-link" href="#main-content">
+        Skip to main content
+      </a>
       <style>{APP_STYLES}</style>
       <div className="ms-shell">
         <aside className="ms-sidebar">
@@ -236,7 +293,9 @@ export function MedSupplyApp() {
           {nav}
           <div className="ms-sidebar-bottom">
             <div className="ms-sidebar-health">
-              <div className="ms-health-icon"><ShieldCheck size={17} aria-hidden="true" /></div>
+              <div className="ms-health-icon">
+                <ShieldCheck size={17} aria-hidden="true" />
+              </div>
               <div>
                 <strong>Human in control</strong>
                 <span>Transfers need approval</span>
@@ -246,26 +305,48 @@ export function MedSupplyApp() {
           </div>
         </aside>
 
-        <main className="ms-main">
+        <main className="ms-main" id="main-content" tabIndex={-1}>
           <header className="ms-topbar">
             <div>
-              <div className="ms-breadcrumb"><span>MedSupply</span><ChevronRight size={13} aria-hidden="true" /><span>{activeSection}</span></div>
+              <div className="ms-breadcrumb">
+                <span>MedSupply</span>
+                <ChevronRight size={13} aria-hidden="true" />
+                <span>{activeSection}</span>
+              </div>
               <h1>{heading}</h1>
               <p>{pageDescriptions[activeSection]}</p>
             </div>
             <div className="ms-topbar-right">
-              <span className="ms-simulation-pill"><span className="ms-live-dot" /> SIMULATED DATA</span>
-              <button className="ms-icon-button" type="button" aria-label="About this simulation" onClick={() => navigateTo("Reports")}>
+              <span className="ms-simulation-pill">
+                <span className="ms-live-dot" /> SIMULATED DATA
+              </span>
+              <button
+                className="ms-icon-button"
+                type="button"
+                aria-label="About this simulation"
+                onClick={() => navigateTo("Reports")}
+              >
                 <CircleHelp size={18} aria-hidden="true" />
               </button>
-              <div className="ms-profile" aria-label="Demo workspace"><span>MS</span><div><strong>Demo workspace</strong><small>Supply team</small></div></div>
+              <div className="ms-profile" aria-label="Demo workspace">
+                <span>MS</span>
+                <div>
+                  <strong>Demo workspace</strong>
+                  <small>Supply team</small>
+                </div>
+              </div>
             </div>
           </header>
 
           <section className="ms-scenario" aria-label="What-if controls">
             <div className="ms-scenario-intro">
-              <div className="ms-scenario-icon"><Sparkles size={16} aria-hidden="true" /></div>
-              <div><strong>What-if scenario</strong><span>Stress-test the plan</span></div>
+              <div className="ms-scenario-icon">
+                <Sparkles size={16} aria-hidden="true" />
+              </div>
+              <div>
+                <strong>What-if scenario</strong>
+                <span>Stress-test the plan</span>
+              </div>
             </div>
             <div className="ms-scenario-control ms-demand-control">
               <label htmlFor="demand-adjustment">Daily demand</label>
@@ -280,7 +361,8 @@ export function MedSupplyApp() {
                 aria-describedby="demand-adjustment-value"
               />
               <output id="demand-adjustment-value" htmlFor="demand-adjustment" aria-live="polite">
-                {demandAdjustment > 0 ? "+" : ""}{demandAdjustment}%
+                {demandAdjustment > 0 ? "+" : ""}
+                {demandAdjustment}%
               </output>
             </div>
             <div className="ms-scenario-control ms-lead-control">
@@ -289,26 +371,36 @@ export function MedSupplyApp() {
                 id="lead-time-scenario"
                 value={leadTimeOverride ?? ""}
                 onChange={(event) =>
-                  setLeadTimeOverride(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))
+                  setLeadTimeOverride(
+                    event.currentTarget.value === "" ? null : Number(event.currentTarget.value),
+                  )
                 }
               >
                 <option value="">Supplier baseline</option>
                 {Array.from({ length: 11 }, (_, index) => index + 2).map((days) => (
-                  <option value={days} key={days}>{days} days</option>
+                  <option value={days} key={days}>
+                    {days} days
+                  </option>
                 ))}
               </select>
             </div>
             <button
               className="ms-reset-button"
               type="button"
-              onClick={() => { setDemandAdjustment(0); setLeadTimeOverride(null); }}
+              onClick={() => {
+                setDemandAdjustment(0);
+                setLeadTimeOverride(null);
+                setAnnouncement(
+                  "What-if controls reset to supplier baseline and 0% demand adjustment.",
+                );
+              }}
               aria-label="Reset what-if controls"
             >
               Reset
             </button>
           </section>
 
-          <div id="main-content" className="ms-content" tabIndex={-1}>
+          <div className="ms-content">
             {activeSection === "Dashboard" ? (
               <DashboardView
                 models={models}
@@ -321,7 +413,10 @@ export function MedSupplyApp() {
                 selectedModel={selectedModel}
                 onSelectFacility={setSelectedFacility}
                 onSelectMedicine={setSelectedMedicine}
-                onSelectPair={(facility, medicine) => { setSelectedFacility(facility); setSelectedMedicine(medicine); }}
+                onSelectPair={(facility, medicine) => {
+                  setSelectedFacility(facility);
+                  setSelectedMedicine(medicine);
+                }}
                 onNavigate={navigateTo}
                 onDecision={openDecision}
               />
@@ -339,7 +434,11 @@ export function MedSupplyApp() {
                 inventory={inventory}
                 expiryInsights={expiryInsights}
                 today={simulationDate}
-                onSelectPair={(facility, medicine) => { setSelectedFacility(facility); setSelectedMedicine(medicine); setActiveSection("Predictions"); }}
+                onSelectPair={(facility, medicine) => {
+                  setSelectedFacility(facility);
+                  setSelectedMedicine(medicine);
+                  setActiveSection("Predictions");
+                }}
               />
             ) : null}
             {activeSection === "Predictions" ? (
@@ -366,7 +465,12 @@ export function MedSupplyApp() {
               />
             ) : null}
             {activeSection === "Procurement" ? (
-              <ProcurementView models={models} plannedOrders={plannedOrders} onToggleOrder={toggleOrder} />
+              <ProcurementView
+                models={models}
+                plannedOrders={plannedOrders}
+                transferPlan={transferPlan}
+                onToggleOrder={toggleOrder}
+              />
             ) : null}
             {activeSection === "Reports" ? (
               <ReportsView
@@ -382,16 +486,26 @@ export function MedSupplyApp() {
             ) : null}
             <footer className="ms-footer-note">
               <ShieldCheck size={15} aria-hidden="true" />
-              <span>All data is simulated. Recommendations are decision support only; an authorised human must approve or reject every transfer.</span>
+              <span>
+                All data is simulated. Recommendations are decision support only; an authorised
+                human must approve or reject every transfer.
+              </span>
             </footer>
           </div>
         </main>
       </div>
 
-      <div className="ms-sr-live" aria-live="polite" aria-atomic="true">{announcement}</div>
+      <div className="ms-sr-live" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
 
       {decisionModal ? (
-        <div className="ms-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setDecisionModal(null); }}>
+        <div
+          className="ms-modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeDecisionModal();
+          }}
+        >
           <div
             className="ms-decision-modal"
             role="alertdialog"
@@ -400,26 +514,59 @@ export function MedSupplyApp() {
             aria-describedby="decision-description"
             tabIndex={-1}
             ref={dialogRef}
-            onKeyDown={(event) => { if (event.key === "Escape") setDecisionModal(null); }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") closeDecisionModal();
+            }}
           >
-            <button className="ms-modal-close" type="button" aria-label="Close approval confirmation" onClick={() => setDecisionModal(null)}><X size={18} /></button>
-            <div className={`ms-modal-icon ${decisionModal.decision === "approved" ? "is-positive" : "is-warning"}`}>
-              {decisionModal.decision === "approved" ? <ShieldCheck size={22} /> : <AlertTriangle size={22} />}
+            <button
+              className="ms-modal-close"
+              type="button"
+              aria-label="Close approval confirmation"
+              onClick={closeDecisionModal}
+            >
+              <X size={18} />
+            </button>
+            <div
+              className={`ms-modal-icon ${decisionModal.decision === "approved" ? "is-positive" : "is-warning"}`}
+            >
+              {decisionModal.decision === "approved" ? (
+                <ShieldCheck size={22} />
+              ) : (
+                <AlertTriangle size={22} />
+              )}
             </div>
             <div className="ms-modal-eyebrow">HUMAN DECISION REQUIRED</div>
-            <h2 id="decision-title">Confirm {decisionModal.decision === "approved" ? "transfer approval" : "rejection"}</h2>
+            <h2 id="decision-title">
+              Confirm {decisionModal.decision === "approved" ? "transfer approval" : "rejection"}
+            </h2>
             <p id="decision-description">
               {decisionModal.decision === "approved"
                 ? `Move ${decisionModal.proposal.quantity} units of ${MEDICINES[decisionModal.proposal.medicine].name} from Facility ${decisionModal.proposal.donor} to Facility ${decisionModal.proposal.recipient}? Simulated inventory will update immediately.`
                 : `Reject the proposal to move ${decisionModal.proposal.quantity} units from Facility ${decisionModal.proposal.donor} to Facility ${decisionModal.proposal.recipient}? Inventory will remain unchanged.`}
             </p>
-            <div className="ms-authority-notice"><ShieldCheck size={16} /><span>This browser-only simulation cannot verify identities or roles. Continue only if you are authorised to decide.</span></div>
+            <div className="ms-authority-notice">
+              <ShieldCheck size={16} />
+              <span>
+                This browser-only simulation cannot verify identities or roles. Continue only if you
+                are authorised to decide.
+              </span>
+            </div>
             <label className="ms-authority-check">
-              <input type="checkbox" checked={authorityAcknowledged} onChange={(event) => setAuthorityAcknowledged(event.currentTarget.checked)} />
+              <input
+                type="checkbox"
+                checked={authorityAcknowledged}
+                onChange={(event) => setAuthorityAcknowledged(event.currentTarget.checked)}
+              />
               <span>I confirm that I am authorised to make this decision.</span>
             </label>
             <div className="ms-modal-actions">
-              <button className="ms-button ms-button-secondary" type="button" onClick={() => setDecisionModal(null)}>Cancel</button>
+              <button
+                className="ms-button ms-button-secondary"
+                type="button"
+                onClick={closeDecisionModal}
+              >
+                Cancel
+              </button>
               <button
                 className={`ms-button ${decisionModal.decision === "approved" ? "ms-button-primary" : "ms-button-danger"}`}
                 type="button"
@@ -436,4 +583,3 @@ export function MedSupplyApp() {
     </div>
   );
 }
-

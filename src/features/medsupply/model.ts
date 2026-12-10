@@ -209,9 +209,7 @@ function deterministicUnit(seed: number): number {
 }
 
 export function dateOffset(today: Date, days: number): string {
-  return new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + days),
-  )
+  return new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + days))
     .toISOString()
     .slice(0, 10);
 }
@@ -272,10 +270,11 @@ export function makeInventory(today: Date): InventoryState {
 }
 
 function usableStock(batches: readonly Batch[], today: Date): number {
-  return batches.reduce(
-    (total, batch) => total + (daysBetween(today, batch.expiresOn) < 0 ? 0 : batch.quantity),
-    0,
-  );
+  return batches.reduce((total, batch) => {
+    if (!Number.isFinite(batch.quantity) || batch.quantity <= 0) return total;
+    const remainingDays = daysBetween(today, batch.expiresOn);
+    return Number.isFinite(remainingDays) && remainingDays >= 0 ? total + batch.quantity : total;
+  }, 0);
 }
 
 type DemandForecast = {
@@ -296,7 +295,6 @@ function forecastDemand(
   const previous = history.slice(-28, -14);
   const recentMean = mean(recent);
   const previousMean = mean(previous);
-  const historyMean = mean(history);
   const trendPerDay = (recentMean - previousMean) / 14;
   const weekdayBuckets: number[][] = Array.from({ length: 7 }, () => []);
   const firstWeekday = (currentWeekday - history.length + 1 + 700) % 7;
@@ -315,14 +313,13 @@ function forecastDemand(
   });
   const cycleMeans = cycleBuckets.map((bucket) => mean(bucket));
   const cycleBaseline = mean(cycleMeans.filter((value) => value > 0));
-  const historicalMean = mean(history);
   const multiplier = Math.max(0, 1 + demandAdjustment / 100);
 
   const expected = Array.from({ length: horizon }, (_, index) => {
     const offset = index + 1;
     const weekday = (currentWeekday + index + 1) % 7;
     const weekdayMean = weekdayMeans[weekday] ?? 0;
-    const weekdayFactor = historicalMean > 0 ? weekdayMean / historicalMean : 1;
+    const weekdayFactor = weekdayMean / recentMean;
     const cycleIndex = (history.length + index) % 28;
     const cycleValue = cycleMeans[cycleIndex] ?? 0;
     const cycleFactor = cycleBaseline > 0 && cycleValue > 0 ? cycleValue / cycleBaseline : 1;
@@ -361,15 +358,14 @@ function forecastDemand(
   };
 }
 
-export function estimateStockoutDays(
-  stock: number,
-  dailyForecast: readonly number[],
-): number {
-  if (stock <= 0) return 0;
-  let remaining = stock;
+export function estimateStockoutDays(stock: number, dailyForecast: readonly number[]): number {
+  const safeStock = Number.isFinite(stock) ? Math.max(0, stock) : 0;
+  if (safeStock <= 0) return 0;
+  let remaining = safeStock;
 
   for (let index = 0; index < dailyForecast.length; index += 1) {
-    const dailyDemand = Math.max(0, dailyForecast[index] ?? 0);
+    const forecastValue = dailyForecast[index] ?? 0;
+    const dailyDemand = Number.isFinite(forecastValue) ? Math.max(0, forecastValue) : 0;
     if (dailyDemand === 0) continue;
     if (dailyDemand >= remaining) return index + remaining / dailyDemand;
     remaining -= dailyDemand;
@@ -389,15 +385,30 @@ export function calculateTransferQuantity(input: {
   packSize?: number;
 }): number {
   const packSize = input.packSize ?? PACK_SIZE;
-  if (input.daysUntilStockout <= 0 || input.travelDays >= input.daysUntilStockout) return 0;
+  const recipientStock = Number.isFinite(input.recipientStock)
+    ? Math.max(0, input.recipientStock)
+    : 0;
+  const recipientDailyDemand = Number.isFinite(input.recipientDailyDemand)
+    ? Math.max(0, input.recipientDailyDemand)
+    : 0;
+  const targetDays = Number.isFinite(input.targetDays) ? Math.max(0, input.targetDays) : 0;
+  const donorStock = Number.isFinite(input.donorStock) ? Math.max(0, input.donorStock) : 0;
+  const donorSafetyStock = Number.isFinite(input.donorSafetyStock)
+    ? Math.max(0, input.donorSafetyStock)
+    : 0;
+  const travelDays = Number.isFinite(input.travelDays) ? Math.max(0, input.travelDays) : 0;
+  const daysUntilStockout = Number.isFinite(input.daysUntilStockout)
+    ? Math.max(0, input.daysUntilStockout)
+    : 0;
 
-  const availableAtArrival = Math.max(
-    0,
-    input.recipientStock - input.recipientDailyDemand * input.travelDays,
-  );
-  const targetStock = input.recipientDailyDemand * input.targetDays;
+  if (!Number.isFinite(packSize) || packSize <= 0) return 0;
+  if (daysUntilStockout <= 0 || travelDays >= daysUntilStockout) return 0;
+  if (recipientDailyDemand === 0) return 0;
+
+  const availableAtArrival = Math.max(0, recipientStock - recipientDailyDemand * travelDays);
+  const targetStock = recipientDailyDemand * targetDays;
   const needed = Math.ceil(Math.max(0, targetStock - availableAtArrival) / packSize) * packSize;
-  const donorSurplus = Math.max(0, input.donorStock - input.donorSafetyStock);
+  const donorSurplus = Math.max(0, donorStock - donorSafetyStock);
   const safeDonorCapacity = Math.floor(donorSurplus / packSize) * packSize;
 
   return Math.min(needed, safeDonorCapacity);
@@ -408,10 +419,16 @@ export function allocateFefo(
   requested: number,
   today = new Date(),
 ): TransferAllocation[] {
-  let remaining = Math.max(0, requested);
+  const safeRequested = Number.isFinite(requested) ? Math.max(0, requested) : 0;
+  let remaining = safeRequested;
   const allocations: TransferAllocation[] = [];
   const fefo = [...batches]
-    .filter((batch) => batch.quantity > 0 && daysBetween(today, batch.expiresOn) >= 0)
+    .filter(
+      (batch) =>
+        Number.isFinite(batch.quantity) &&
+        batch.quantity > 0 &&
+        daysBetween(today, batch.expiresOn) >= 0,
+    )
     .sort((left, right) => left.expiresOn.localeCompare(right.expiresOn));
 
   for (const batch of fefo) {
@@ -456,8 +473,8 @@ export function buildModels(
       };
       const supplierLeadTimeLow = Math.max(1, leadTime - 1);
       const supplierLeadTimeHigh = leadTime + supplierProfile.typicalDelayDays;
-      const riskAdjustedLeadTime = leadTime +
-        (1 - supplierProfile.onTimeRate) * supplierProfile.typicalDelayDays;
+      const riskAdjustedLeadTime =
+        leadTime + (1 - supplierProfile.onTimeRate) * supplierProfile.typicalDelayDays;
       const demandForecast = forecastDemand(series, demandAdjustment, 365, currentWeekday);
       const stockoutDays = estimateStockoutDays(stock, demandForecast.expected);
       const stockoutDaysLow = estimateStockoutDays(stock, demandForecast.high);
@@ -551,11 +568,63 @@ export function buildBatchExpiryProjections(
   }
 
   return insights.sort((left, right) => {
-    if (left.projectedWaste !== right.projectedWaste) {
-      return right.projectedWaste - left.projectedWaste;
-    }
-    return left.daysUntilExpiry - right.daysUntilExpiry;
+    const expiryComparison = left.batch.expiresOn.localeCompare(right.batch.expiresOn);
+    if (expiryComparison !== 0) return expiryComparison;
+    return (
+      left.facility.localeCompare(right.facility) || left.medicine.localeCompare(right.medicine)
+    );
   });
+}
+
+function scoreTransferProposal(proposal: TransferProposal): number {
+  const nearExpiryBenefit = proposal.nearExpiryUnits * 0.01;
+  const safetyPenalty = Math.max(0, proposal.donorSafetyStock - proposal.donorAfterTransfer) * 100;
+  return (
+    proposal.travelDays * 10 +
+    proposal.cost -
+    proposal.arrivalBufferDays * 2 -
+    nearExpiryBenefit +
+    safetyPenalty
+  );
+}
+
+export function formatNumber(value: number, digits = 0): string {
+  if (!Number.isFinite(value)) return "—";
+  return new Intl.NumberFormat("en-US", {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 0,
+  }).format(value);
+}
+
+export function formatDays(value: number): string {
+  if (!Number.isFinite(value)) return "No depletion modeled";
+  if (value <= 0) return "0 days";
+  if (value < 1) return "<1 day";
+  return `${formatNumber(value, 1)} days`;
+}
+
+export function formatStockoutWindow(low: number, high: number): string {
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return "No depletion modeled";
+  const roundedLow = formatNumber(Math.max(0, low), 1);
+  const roundedHigh = formatNumber(Math.max(0, high), 1);
+  return roundedLow === roundedHigh ? `${roundedLow} days` : `${roundedLow}–${roundedHigh} days`;
+}
+
+export function formatDate(dateString: string): string {
+  const date = new Date(`${dateString}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return "Invalid date";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+export function riskClass(risk: RiskLevel): "risk-critical" | "risk-warning" | "risk-safe" {
+  if (risk === "Critical") return "risk-critical";
+  if (risk === "Warning") return "risk-warning";
+  return "risk-safe";
 }
 
 export function buildTransferPlan(
@@ -594,15 +663,17 @@ export function buildTransferPlan(
 
       const id = `${recipientModel.medicine}-${donor}-${recipientModel.facility}`;
       if (rejectedIds.has(id)) continue;
+
       const allocations = allocateFefo(inventory[donorKey] ?? [], quantity, today);
       const allocatedQuantity = allocations.reduce((total, item) => total + item.quantity, 0);
       if (allocatedQuantity < quantity) continue;
+
       const donorAfterTransfer = donorModel.stock - quantity;
-      const donorDaysOfCover = donorModel.averageDemand > 0
-        ? donorAfterTransfer / donorModel.averageDemand
-        : Infinity;
+      const donorDaysOfCover =
+        donorModel.averageDemand > 0 ? donorAfterTransfer / donorModel.averageDemand : Infinity;
+      const donorBatches = inventory[donorKey] ?? [];
       const nearExpiryUnits = allocations.reduce((total, allocation) => {
-        const batch = (inventory[donorKey] ?? []).find((item) => item.id === allocation.batchId);
+        const batch = donorBatches.find((item) => item.id === allocation.batchId);
         return batch && daysBetween(today, batch.expiresOn) <= 30
           ? total + allocation.quantity
           : total;
@@ -634,42 +705,3 @@ export function buildTransferPlan(
 
   return { proposals, blocked };
 }
-
-export function scoreTransferProposal(proposal: TransferProposal): number {
-  const donorCoverPenalty = Math.max(0, 14 - proposal.donorDaysOfCover) * 2.5;
-  const arrivalBufferPenalty = Math.max(0, 3 - proposal.arrivalBufferDays) * 5;
-  const expiryCredit = Math.min(proposal.quantity, proposal.nearExpiryUnits) * 0.4;
-  return proposal.travelDays * 10 + proposal.cost * 0.05 + donorCoverPenalty + arrivalBufferPenalty - expiryCredit;
-}
-
-export function formatNumber(value: number, decimals = 0): string {
-  if (!Number.isFinite(value)) return "—";
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits: decimals }).format(value);
-}
-
-export function formatDays(days: number): string {
-  if (!Number.isFinite(days)) return "No stockout forecast";
-  if (days <= 0) return "Out of stock";
-  if (days < 1) return "< 1 day";
-  return `~${formatNumber(days, 1)} days`;
-}
-
-export function formatStockoutWindow(earliest: number, latest: number): string {
-  if (!Number.isFinite(earliest)) return "No stockout in 365 days";
-  const latestLabel = Number.isFinite(latest) ? formatNumber(latest, 1) : "365+";
-  return `${formatNumber(earliest, 1)}–${latestLabel} days`;
-}
-
-export function formatDate(dateString: string): string {
-  return new Intl.DateTimeFormat("en", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${dateString}T00:00:00Z`));
-}
-
-export function riskClass(risk: RiskLevel): string {
-  return `risk-${risk.toLowerCase()}`;
-}
-
