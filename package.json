@@ -8,6 +8,7 @@
     "build": "vite build",
     "build:dev": "vite build --mode development",
     "build:pages": "GITHUB_PAGES=true npm run build && GITHUB_PAGES=true node scripts/build-pages.mjs",
+    "build:vercel": "npm run build && node scripts/build-vercel.mjs",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
