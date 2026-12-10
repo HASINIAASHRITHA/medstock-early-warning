@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   allocateFefo,
+  buildBatchExpiryProjections,
   buildModels,
   calculateTransferQuantity,
   estimateStockoutDays,
@@ -91,5 +92,22 @@ describe("MedSupply model exports", () => {
     expect(adjusted.forecastHighDaily[0] ?? 0).toBeCloseTo(
       (baseline.forecastHighDaily[0] ?? 0) * 1.25,
     );
+  });
+
+  it("flags Facility B Medicine X as under-consumed before its December 28, 2026 expiry", () => {
+    const inventory = makeInventory(today);
+    const models = buildModels(inventory, makeHistory(today), 0, null, today);
+    const batch = buildBatchExpiryProjections(inventory, models, today).find(
+      (insight) =>
+        insight.facility === "B" &&
+        insight.medicine === "X" &&
+        insight.batch.expiresOn === "2026-12-28",
+    );
+
+    if (!batch) throw new Error("Expected the Facility B Medicine X batch expiring December 28, 2026");
+
+    expect(batch.daysUntilExpiry).toBe(18);
+    expect(batch.projectedConsumed).toBeLessThan(batch.batch.quantity);
+    expect(batch.projectedWaste).toBeGreaterThan(0);
   });
 });

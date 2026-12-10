@@ -187,6 +187,7 @@ export function RedistributionView(props: {
   expiryInsights: ExpiryInsight[];
   models: Record<PairKey, PairModel>;
   inventory: InventoryState;
+  highlightedProposalId: string | null;
   onDecision: (proposal: TransferProposal, decision: Decision) => void;
 }) {
   return (
@@ -207,7 +208,11 @@ export function RedistributionView(props: {
               });
               const lotsText = proposal.allocations.map((allocation) => allocation.quantity).join(" + ");
               return (
-                <article className="ms-transfer-card" key={proposal.id}>
+                <article
+                  className={`ms-transfer-card ${props.highlightedProposalId === proposal.id ? "is-linked-from-expiry" : ""}`}
+                  id={`transfer-${proposal.id}`}
+                  key={proposal.id}
+                >
                   <div className="ms-transfer-card-head">
                     <div className="ms-transfer-icon"><Truck size={19} /></div>
                     <div className="ms-transfer-title"><span className="ms-panel-eyebrow">PROPOSED REDISTRIBUTION</span><h3>Transfer {proposal.quantity} units of {MEDICINES[proposal.medicine].name}</h3><span>Facility {proposal.donor} <ArrowRight size={13} /> Facility {proposal.recipient}</span></div>

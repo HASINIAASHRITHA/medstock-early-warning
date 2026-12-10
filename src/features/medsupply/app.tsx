@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronRight, CircleHelp, ShieldCheck, Sparkles, X } from "lucide-react";
 
 import { DashboardView } from "./views/dashboard";
+import { ExpiryView } from "./views/expiry";
 import {
   InventoryView,
   PredictionsView,
@@ -15,6 +16,7 @@ import {
   MEDICINES,
   NAV_ICONS,
   SECTIONS,
+  buildBatchExpiryProjections,
   buildExpiryInsights,
   buildModels,
   buildTransferPlan,
@@ -37,6 +39,7 @@ export function MedSupplyApp() {
   const [history] = useState(() => makeHistory(simulationDate));
   const [inventory, setInventory] = useState<InventoryState>(() => makeInventory(simulationDate));
   const [activeSection, setActiveSection] = useState<Section>("Dashboard");
+  const [selectedProposalId, setSelectedProposalId] = useState<string | null>(null);
   const [demandAdjustment, setDemandAdjustment] = useState(0);
   const [leadTimeOverride, setLeadTimeOverride] = useState<number | null>(null);
   const [selectedFacility, setSelectedFacility] = useState<FacilityId>("A");
@@ -58,6 +61,10 @@ export function MedSupplyApp() {
   );
   const expiryInsights = useMemo(
     () => buildExpiryInsights(inventory, models, simulationDate),
+    [inventory, models, simulationDate],
+  );
+  const batchExpiryProjections = useMemo(
+    () => buildBatchExpiryProjections(inventory, models, simulationDate),
     [inventory, models, simulationDate],
   );
   const rejectedIds = useMemo(
@@ -89,6 +96,7 @@ export function MedSupplyApp() {
   }).length;
   const pageDescriptions: Record<Section, string> = {
     Dashboard: "Make the next supply decision before a shortage reaches care.",
+    Expiry: "Review batch-level expiry exposure and reduce avoidable waste.",
     Inventory: "A facility-by-facility view of usable stock, lots, and coverage.",
     Predictions: "Compare demand ranges, supplier delivery reliability, and stockout windows.",
     Redistribution: "Review human-approved transfer proposals and their trade-offs.",
@@ -108,6 +116,14 @@ export function MedSupplyApp() {
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [decisionModal]);
+
+  useEffect(() => {
+    if (activeSection !== "Redistribution" || !selectedProposalId) return;
+    const target = document.getElementById(`transfer-${selectedProposalId}`);
+    if (typeof target?.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [activeSection, selectedProposalId]);
 
   function openDecision(proposal: TransferProposal, decision: Decision) {
     setAuthorityAcknowledged(false);
@@ -173,7 +189,8 @@ export function MedSupplyApp() {
     );
   }
 
-  function navigateTo(section: Section) {
+  function navigateTo(section: Section, proposalId: string | null = null) {
+    setSelectedProposalId(proposalId);
     setActiveSection(section);
     const content = document.getElementById("main-content");
     content?.focus({ preventScroll: true });
@@ -309,6 +326,13 @@ export function MedSupplyApp() {
                 onDecision={openDecision}
               />
             ) : null}
+            {activeSection === "Expiry" ? (
+              <ExpiryView
+                batches={batchExpiryProjections}
+                proposals={transferPlan.proposals}
+                onViewTransfer={(proposalId) => navigateTo("Redistribution", proposalId)}
+              />
+            ) : null}
             {activeSection === "Inventory" ? (
               <InventoryView
                 models={models}
@@ -337,6 +361,7 @@ export function MedSupplyApp() {
                 expiryInsights={expiryInsights}
                 models={models}
                 inventory={inventory}
+                highlightedProposalId={selectedProposalId}
                 onDecision={openDecision}
               />
             ) : null}

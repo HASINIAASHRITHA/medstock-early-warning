@@ -2,6 +2,7 @@ import {
   Activity,
   ArrowLeftRight,
   Boxes,
+  CalendarDays,
   FileText,
   LayoutDashboard,
   ShoppingCart,
@@ -13,6 +14,7 @@ export type MedicineId = "X" | "Y" | "Z";
 export type PairKey = `${FacilityId}-${MedicineId}`;
 export type Section =
   | "Dashboard"
+  | "Expiry"
   | "Inventory"
   | "Predictions"
   | "Redistribution"
@@ -94,6 +96,7 @@ export const FACILITY_IDS: FacilityId[] = ["A", "B", "C"];
 export const MEDICINE_IDS: MedicineId[] = ["X", "Y", "Z"];
 export const SECTIONS: Section[] = [
   "Dashboard",
+  "Expiry",
   "Inventory",
   "Predictions",
   "Redistribution",
@@ -183,6 +186,7 @@ const DAY_MS = 86_400_000;
 
 export const NAV_ICONS: Record<Section, LucideIcon> = {
   Dashboard: LayoutDashboard,
+  Expiry: CalendarDays,
   Inventory: Boxes,
   Predictions: Activity,
   Redistribution: ArrowLeftRight,
@@ -496,6 +500,16 @@ export function buildExpiryInsights(
   models: Record<PairKey, PairModel>,
   today: Date,
 ): ExpiryInsight[] {
+  return buildBatchExpiryProjections(inventory, models, today).filter(
+    (insight) => insight.daysUntilExpiry <= 30 || insight.projectedWaste > 0,
+  );
+}
+
+export function buildBatchExpiryProjections(
+  inventory: InventoryState,
+  models: Record<PairKey, PairModel>,
+  today: Date,
+): ExpiryInsight[] {
   const insights: ExpiryInsight[] = [];
 
   for (const facility of FACILITY_IDS) {
@@ -520,18 +534,16 @@ export function buildExpiryInsights(
         );
         const projectedWaste = Math.max(0, batch.quantity - projectedConsumed);
 
-        if (daysUntilExpiry <= 30 || projectedWaste > 0) {
-          insights.push({
-            key: batch.id,
-            pair: key,
-            facility,
-            medicine,
-            batch,
-            daysUntilExpiry,
-            projectedConsumed,
-            projectedWaste,
-          });
-        }
+        insights.push({
+          key: batch.id,
+          pair: key,
+          facility,
+          medicine,
+          batch,
+          daysUntilExpiry,
+          projectedConsumed,
+          projectedWaste,
+        });
 
         earlierConsumed += projectedConsumed;
       }
